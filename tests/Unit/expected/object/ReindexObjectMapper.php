@@ -7,7 +7,8 @@ namespace Tests\Generated;
 use PHPStan\PhpDocParser\Ast\Type\IdentifierTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\TypeNode;
 use Shredio\TypeSchema\Context\TypeContext;
-use Shredio\TypeSchema\Error\ErrorElement;
+use Shredio\TypeSchema\Result\Failure;
+use Shredio\TypeSchema\Result\WithNotices;
 use Shredio\TypeSchema\TypeSchema;
 use Shredio\TypeSchema\Types\Type;
 use Tests\Unit\ReindexObject;
@@ -19,7 +20,7 @@ use Tests\Unit\ReindexObject;
  */
 final readonly class ReindexObjectMapper_3deefafaa2 extends Type
 {
-	public function parse(mixed $valueToParse, TypeContext $context): ErrorElement|ReindexObject
+	public function parse(mixed $valueToParse, TypeContext $context): Failure|WithNotices|ReindexObject
 	{
 		// 0. Initialize TypeSchema
 		$ts = TypeSchema::get();
@@ -34,26 +35,32 @@ final readonly class ReindexObjectMapper_3deefafaa2 extends Type
 
 		// 2. Map values
 		$values = $schema->parse($valueToParse, $context);
-		if ($this->isError($values)) {
-			return $values;
+		if ($values instanceof Failure) {
+			return $this->withOwnDefinition($values, $context);
+		}
+
+		$notices = null;
+		if ($values instanceof WithNotices) {
+			$notices = $values->notices;
+			$values = $values->value;
 		}
 
 		// 3. Reindex values
-		$values['currencyCode'] = $values['currency_code'];
-		unset($values['currency_code']);
+		$reindexedValues = [];
+		$reindexedValues['currencyCode'] = $values['currency_code'];
 
 		if (array_key_exists('earning_assets', $values)) {
-			$values['earningAssets'] = $values['earning_assets'];
-			unset($values['earning_assets']);
+			$reindexedValues['earningAssets'] = $values['earning_assets'];
 		}
 
-		$values['goodWill'] = $values['good_will'];
-		unset($values['good_will']);
+		$reindexedValues['goodWill'] = $values['good_will'];
 
 		if (array_key_exists('other_assets', $values)) {
-			$values['otherAssets'] = $values['other_assets'];
-			unset($values['other_assets']);
+			$reindexedValues['otherAssets'] = $values['other_assets'];
 		}
+
+		unset($values['currency_code'], $values['earning_assets'], $values['good_will'], $values['other_assets']);
+		$values = $reindexedValues + $values;
 
 		// 4. Create a new instance
 		$obj = new ReindexObject(...array_intersect_key($values, ['currencyCode' => true, 'earningAssets' => true]));
@@ -65,7 +72,7 @@ final readonly class ReindexObjectMapper_3deefafaa2 extends Type
 			$obj->otherAssets = $values['otherAssets'];
 		}
 
-		return $obj;
+		return $notices === null ? $obj : new WithNotices($obj, $notices);
 	}
 
 

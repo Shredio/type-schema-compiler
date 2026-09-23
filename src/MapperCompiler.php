@@ -33,7 +33,7 @@ use Shredio\TypeSchema\Mapper\Jit\ClassMapperCompiler;
 use Shredio\TypeSchema\Mapper\Jit\ClassMapperToCompile;
 use Shredio\TypeSchema\Mapper\Jit\ObjectMapperCompilerContext;
 use Shredio\TypeSchema\Symfony\SymfonyPropertyConstraints;
-use Shredio\TypeSchema\TypeSystem\TypeNodeHelper;
+use Shredio\TypeSchema\Validation\TypeSystem\TypeNodeHelper;
 use Shredio\TypeSchemaCompiler\Ast\TypeSchema\ArrayNode;
 use Shredio\TypeSchemaCompiler\Ast\TypeSchema\CallbackNode;
 use Shredio\TypeSchemaCompiler\Ast\TypeSchema\ClassNameNode;
@@ -292,7 +292,7 @@ final class MapperCompiler implements ClassMapperCompiler
 			}
 		}
 
-		foreach (ReflectionHelper::getWritableProperties($reflectionClass) as $property) {
+		foreach ($this->getPropertiesWithVarTags($reflectionClass) as $property) {
 			if (isset($parameterTypes[$property->getName()])) {
 				continue;
 			}
@@ -316,6 +316,25 @@ final class MapperCompiler implements ClassMapperCompiler
 		}
 
 		return $parameterTypes;
+	}
+
+	/**
+	 * Writable properties and promoted constructor properties, including readonly ones, whose @var tag describes
+	 * the constructor parameter.
+	 *
+	 * @param ReflectionClass<object> $reflectionClass
+	 * @return array<string, ReflectionProperty>
+	 */
+	private function getPropertiesWithVarTags(ReflectionClass $reflectionClass): array
+	{
+		$properties = ReflectionHelper::getWritableProperties($reflectionClass);
+		foreach (ReflectionHelper::getConstructorParameters($reflectionClass) as $parameter) {
+			if ($parameter->isPromoted()) {
+				$properties[$parameter->getName()] = $reflectionClass->getProperty($parameter->getName());
+			}
+		}
+
+		return $properties;
 	}
 
 	private function createOptionalProperty(TypeSchemaNode $child): TypeSchemaNode
@@ -413,7 +432,7 @@ final class MapperCompiler implements ClassMapperCompiler
 				'int' => new MethodNode('int'),
 				'float' => new MethodNode('float'),
 				'string' => new MethodNode('string'),
-				'array' => new MethodNode('array'),
+				'array' => new MethodNode('array', [new MethodNode('arrayKey'), new MethodNode('mixed')]),
 				'object' => new MethodNode('object'),
 				'non-empty-string' => new MethodNode('nonEmptyString'),
 				default => $this->invalidTypeNode($typeNode),

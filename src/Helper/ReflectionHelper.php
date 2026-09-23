@@ -51,6 +51,9 @@ final readonly class ReflectionHelper
 
 	public static function isReadableFromOutside(ReflectionProperty $property): bool
 	{
+		if ($property->isStatic()) {
+			return false;
+		}
 		if ($property->hasHooks()) {
 			return $property->hasHook(\PropertyHookType::Get);
 		}
@@ -60,7 +63,7 @@ final readonly class ReflectionHelper
 
 	public static function isWritableFromOutside(ReflectionProperty $property): bool
 	{
-		if ($property->isReadOnly()) {
+		if ($property->isStatic() || $property->isReadOnly()) {
 			return false;
 		}
 		if ($property->hasHooks()) {

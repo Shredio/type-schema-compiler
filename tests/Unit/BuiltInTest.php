@@ -106,7 +106,7 @@ final class BuiltInTest extends CompilerTestCase
 		});
 
 		$this->assertSame([
-			'unknownArray' => $this->requiredProperty('$ts->array()'),
+			'unknownArray' => $this->requiredProperty('$ts->array($ts->arrayKey(), $ts->mixed())'),
 			'arrayOfInts' => $this->requiredProperty('$ts->array($ts->arrayKey(), $ts->int())'),
 			'arrayWithStringKeys' => $this->requiredProperty('$ts->array($ts->string(), $ts->int())'),
 			'listOfStrings' => $this->requiredProperty('$ts->list($ts->string())'),

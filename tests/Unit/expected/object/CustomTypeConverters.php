@@ -11,7 +11,8 @@ use Shredio\TypeSchema\Context\TypeContext;
 use Shredio\TypeSchema\Conversion\Converter\Bool\LenientBoolConverter;
 use Shredio\TypeSchema\Conversion\Converter\Number\LenientNumberConverter;
 use Shredio\TypeSchema\Conversion\Converter\String\StrictStringConverter;
-use Shredio\TypeSchema\Error\ErrorElement;
+use Shredio\TypeSchema\Result\Failure;
+use Shredio\TypeSchema\Result\WithNotices;
 use Shredio\TypeSchema\TypeSchema;
 use Shredio\TypeSchema\Types\Type;
 use Tests\Unit\CustomTypeConverters;
@@ -23,7 +24,7 @@ use Tests\Unit\CustomTypeConverters;
  */
 final readonly class CustomTypeConvertersMapper_1662ce3dae extends Type
 {
-	public function parse(mixed $valueToParse, TypeContext $context): ErrorElement|CustomTypeConverters
+	public function parse(mixed $valueToParse, TypeContext $context): Failure|WithNotices|CustomTypeConverters
 	{
 		// 0. Initialize TypeSchema
 		$ts = TypeSchema::get();
@@ -38,8 +39,14 @@ final readonly class CustomTypeConvertersMapper_1662ce3dae extends Type
 
 		// 2. Map values
 		$values = $schema->parse($valueToParse, $context);
-		if ($this->isError($values)) {
-			return $values;
+		if ($values instanceof Failure) {
+			return $this->withOwnDefinition($values, $context);
+		}
+
+		$notices = null;
+		if ($values instanceof WithNotices) {
+			$notices = $values->notices;
+			$values = $values->value;
 		}
 
 		// 3. Create a new instance
@@ -51,7 +58,7 @@ final readonly class CustomTypeConvertersMapper_1662ce3dae extends Type
 		$obj->int = $values['int'];
 		$obj->bool = $values['bool'];
 
-		return $obj;
+		return $notices === null ? $obj : new WithNotices($obj, $notices);
 	}
 
 

@@ -7,7 +7,8 @@ namespace Tests\Generated;
 use PHPStan\PhpDocParser\Ast\Type\IdentifierTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\TypeNode;
 use Shredio\TypeSchema\Context\TypeContext;
-use Shredio\TypeSchema\Error\ErrorElement;
+use Shredio\TypeSchema\Result\Failure;
+use Shredio\TypeSchema\Result\WithNotices;
 use Shredio\TypeSchema\TypeSchema;
 use Shredio\TypeSchema\Types\Type;
 use Tests\Unit\PropertyBefore;
@@ -19,7 +20,7 @@ use Tests\Unit\PropertyBefore;
  */
 final readonly class PropertyBeforeMapper_12cb051877 extends Type
 {
-	public function parse(mixed $valueToParse, TypeContext $context): ErrorElement|PropertyBefore
+	public function parse(mixed $valueToParse, TypeContext $context): Failure|WithNotices|PropertyBefore
 	{
 		// 0. Initialize TypeSchema
 		$ts = TypeSchema::get();
@@ -31,8 +32,14 @@ final readonly class PropertyBeforeMapper_12cb051877 extends Type
 
 		// 2. Map values
 		$values = $schema->parse($valueToParse, $context);
-		if ($this->isError($values)) {
-			return $values;
+		if ($values instanceof Failure) {
+			return $this->withOwnDefinition($values, $context);
+		}
+
+		$notices = null;
+		if ($values instanceof WithNotices) {
+			$notices = $values->notices;
+			$values = $values->value;
 		}
 
 		// 3. Create a new instance
@@ -41,7 +48,7 @@ final readonly class PropertyBeforeMapper_12cb051877 extends Type
 		// 4. Set properties
 		$obj->value = $values['value'];
 
-		return $obj;
+		return $notices === null ? $obj : new WithNotices($obj, $notices);
 	}
 
 

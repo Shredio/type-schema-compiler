@@ -10,6 +10,7 @@ final readonly class CompileObjectMapper
 
 	/**
 	 * @param non-empty-string|null $identifier Property name to use as an identifier in arrayShape
+	 * @param bool $discardExtraItems Deprecated, has no effect: extra keys are always removed by the array shape and reported as notices
 	 */
 	public function __construct(
 		public ?string $identifier = null,

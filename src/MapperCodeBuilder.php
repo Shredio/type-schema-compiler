@@ -12,7 +12,8 @@ use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionType;
 use Shredio\TypeSchema\Context\TypeContext;
-use Shredio\TypeSchema\Error\ErrorElement;
+use Shredio\TypeSchema\Result\Failure;
+use Shredio\TypeSchema\Result\WithNotices;
 use Shredio\TypeSchema\TypeSchema;
 use Shredio\TypeSchemaCompiler\Ast\TypeSchema\ArrayNode;
 use Shredio\TypeSchemaCompiler\Ast\TypeSchema\DumpNode;
@@ -65,27 +66,28 @@ final readonly class MapperCodeBuilder
 		$this->section($parseMethod, '2. Map values', 1);
 		$this->mapValues($parseMethod, 'schema', 'values');
 		$this->returnOnError($parseMethod, 'values');
+		$this->unwrapNotices($parseMethod, 'values', 'notices');
 
 		$sectionNumber = 3;
 		$propertiesToReindex = $this->getPropertiesToReindex($properties);
 		if ($propertiesToReindex !== []) {
 			$this->section($parseMethod, '3. Reindex values', 1);
-			$this->reindexValues($parseMethod, $propertiesToReindex, 'values');
+			$this->reindexValues($parseMethod, $propertiesToReindex, 'values', 'reindexedValues');
 
 			$sectionNumber++;
 		}
 
 		$this->section($parseMethod, sprintf('%d. Create a new instance', $sectionNumber), 1);
-		$continue = $this->createNewInstance($parseMethod, $definition, $properties, $context, 'values', 'obj');
+		$hasPropertiesToSet = $this->createNewInstance($parseMethod, $definition, $properties, 'values', 'obj');
 
 		$sectionNumber++;
 
-		if (!$continue) {
-			return;
+		if ($hasPropertiesToSet) {
+			$this->section($parseMethod, sprintf('%d. Set properties', $sectionNumber), 1);
+			$this->setProperties($parseMethod, $properties, 'obj', 'values');
 		}
 
-		$this->section($parseMethod, sprintf('%d. Set properties', $sectionNumber), 1);
-		$this->setProperties($parseMethod, $properties, 'obj', 'values');
+		$this->returnWithNotices($parseMethod, 'obj', 'notices');
 	}
 
 	private function section(Method $method, string $comment, int $newLinesBefore = 0): void
@@ -124,7 +126,7 @@ final readonly class MapperCodeBuilder
 				throw new \LogicException(sprintf('Identifier property "%s" not found in class %s.', $identifier, $context->sourceClassName));
 			}
 
-			$nodes['identifier'] = new DumpNode($identifier);
+			$nodes['identifier'] = new DumpNode($properties[$identifier]->sourceName); // shape keys are source names
 		}
 
 		$node = new MethodNode('arrayShape', $nodes);
@@ -136,12 +138,14 @@ final readonly class MapperCodeBuilder
 	private function createParseMethod(ClassDefinition $definition): Method
 	{
 		$definition->namespaceResolver->addUse(TypeContext::class);
-		$definition->namespaceResolver->addUse(ErrorElement::class);
+		$definition->namespaceResolver->addUse(Failure::class);
+		$definition->namespaceResolver->addUse(WithNotices::class);
 
 		$method = $definition->class->addMethod('parse')
 			->setPublic()
 			->setReturnType(implode('|', [
-				ErrorElement::class,
+				Failure::class,
+				WithNotices::class,
 				$definition->mappedClassName,
 			]));
 		$method->addParameter('valueToParse')
@@ -206,48 +210,51 @@ final readonly class MapperCodeBuilder
 	}
 
 	/**
+	 * Renamed values are collected into a separate array first, so a property whose name equals
+	 * the source key of another property cannot overwrite a value that has not been moved yet.
+	 *
 	 * @param non-empty-array<string, CompiledProperty> $properties
 	 */
-	private function reindexValues(Method $method, array $properties, string $valuesVar): void
+	private function reindexValues(Method $method, array $properties, string $valuesVar, string $reindexedVar): void
 	{
-		$lastKey = array_key_last($properties);
-
-		foreach ($properties as $key => $property) {
+		$method->addBody('$? = [];', [$reindexedVar]);
+		$previousWasBlock = false;
+		foreach ($properties as $property) {
 			if ($property->isRequired) {
+				if ($previousWasBlock) {
+					$method->addBody('');
+				}
+
 				$method->addBody('$?[?] = $?[?];', [
-					$valuesVar,
+					$reindexedVar,
 					$property->name,
 					$valuesVar,
 					$property->sourceName,
 				]);
-				$method->addBody('unset($?[?]);', [
-					$valuesVar,
-					$property->sourceName,
-				]);
+				$previousWasBlock = false;
 			} else {
+				$method->addBody('');
 				$method->addBody('if (array_key_exists(?, $?)) {', [
 					$property->sourceName,
 					$valuesVar,
 				]);
-
 				$method->addBody("\t\$?[?] = \$?[?];", [
-					$valuesVar,
+					$reindexedVar,
 					$property->name,
 					$valuesVar,
 					$property->sourceName,
 				]);
-				$method->addBody("\tunset(\$?[?]);", [
-					$valuesVar,
-					$property->sourceName,
-				]);
-
 				$method->addBody('}');
-			}
-
-			if ($key !== $lastKey) {
-				$method->addBody('');
+				$previousWasBlock = true;
 			}
 		}
+
+		$method->addBody('');
+		$method->addBody(sprintf('unset(%s);', implode(', ', array_map(
+			static fn (CompiledProperty $property): string => sprintf('$%s[%s]', $valuesVar, var_export($property->sourceName, true)),
+			$properties,
+		))));
+		$method->addBody('$? = $? + $?;', [$valuesVar, $reindexedVar, $valuesVar]);
 	}
 
 	/**
@@ -260,13 +267,16 @@ final readonly class MapperCodeBuilder
 	}
 
 	/**
+	 * Values contain only keys of the array shape (extra keys are removed by the shape),
+	 * so they can be spread directly unless some of them belong to properties set after construction.
+	 *
 	 * @param array<string, CompiledProperty> $properties
+	 * @return bool whether there are properties to set after construction
 	 */
 	private function createNewInstance(
 		Method $method,
 		ClassDefinition $definition,
 		array $properties,
-		CompileContext $context,
 		string $valuesVar,
 		string $objVar,
 	): bool
@@ -283,7 +293,7 @@ final readonly class MapperCodeBuilder
 
 		$args = [];
 		if ($constructorParameters !== []) {
-			if (!$hasPropertiesToSet && !$context->attribute->discardExtraItems) {
+			if (!$hasPropertiesToSet) {
 				$expression = sprintf(
 					'new %s(...$%s)',
 					$definition->mappedShortName,
@@ -301,11 +311,7 @@ final readonly class MapperCodeBuilder
 			$expression = sprintf('new %s()', $definition->mappedShortName);
 		}
 
-		if ($hasPropertiesToSet) {
-			$method->addBody(sprintf('$? = %s;', $expression), [$objVar, ...$args]);
-		} else {
-			$method->addBody(sprintf('return %s;', $expression), $args);
-		}
+		$method->addBody(sprintf('$? = %s;', $expression), [$objVar, ...$args]);
 
 		return $hasPropertiesToSet;
 	}
@@ -339,8 +345,6 @@ final readonly class MapperCodeBuilder
 		}
 
 		if ($optionalProperties === []) {
-			$parseMethod->addBody('');
-			$parseMethod->addBody('return $?;', [$objVar]);
 			return;
 		}
 
@@ -358,9 +362,6 @@ final readonly class MapperCodeBuilder
 			]);
 			$parseMethod->addBody('}');
 		}
-
-		$parseMethod->addBody('');
-		$parseMethod->addBody('return $?;', [$objVar]);
 	}
 
 	private function buildGetTypeNode(ClassDefinition $definition): void
@@ -384,11 +385,33 @@ final readonly class MapperCodeBuilder
 		);
 	}
 
+	/**
+	 * An invalid type of the whole value reports the mapped class as the expected type, not the inner array shape.
+	 */
 	private function returnOnError(Method $parseMethod, string $valuesVar): void
 	{
-		$parseMethod->addBody('if ($this->isError($?)) {', [$valuesVar]);
-		$parseMethod->addBody("\treturn \$?;", [$valuesVar]);
+		$parseMethod->addBody('if ($? instanceof Failure) {', [$valuesVar]);
+		$parseMethod->addBody("\treturn \$this->withOwnDefinition(\$?, \$context);", [$valuesVar]);
 		$parseMethod->addBody('}');
+	}
+
+	/**
+	 * Notices (e.g. removed extra keys) of the values are passed on to the created object.
+	 */
+	private function unwrapNotices(Method $parseMethod, string $valuesVar, string $noticesVar): void
+	{
+		$parseMethod->addBody('');
+		$parseMethod->addBody('$? = null;', [$noticesVar]);
+		$parseMethod->addBody('if ($? instanceof WithNotices) {', [$valuesVar]);
+		$parseMethod->addBody("\t\$? = \$?->notices;", [$noticesVar, $valuesVar]);
+		$parseMethod->addBody("\t\$? = \$?->value;", [$valuesVar, $valuesVar]);
+		$parseMethod->addBody('}');
+	}
+
+	private function returnWithNotices(Method $parseMethod, string $objVar, string $noticesVar): void
+	{
+		$parseMethod->addBody('');
+		$parseMethod->addBody(sprintf('return $%s === null ? $%s : new WithNotices($%s, $%s);', $noticesVar, $objVar, $objVar, $noticesVar));
 	}
 
 	private function initializeDefinition(ClassDefinition $definition): void
