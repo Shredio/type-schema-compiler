@@ -456,6 +456,11 @@ final class MapperCompiler implements ClassMapperCompiler
 		}
 
 		if ($typeNode instanceof GenericTypeNode) {
+			if (!$typeNode->type instanceof IdentifierTypeNode) {
+				// a name node is a class-like name, the generic types supported here are keywords
+				$this->invalidTypeNode($typeNode);
+			}
+
 			return match (strtolower($typeNode->type->name)) {
 				'array' => match (count($typeNode->genericTypes)) {
 					1 => new MethodNode('array', [
